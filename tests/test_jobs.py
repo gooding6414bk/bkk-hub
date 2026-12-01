@@ -176,3 +176,18 @@ def test_redact_json_token():
     from bkkstock.redact import redact
     out = redact('{"access_token":"eyJhbGciOiJ.abc.def","expires_in":86400}')
     assert "eyJ" not in out and '"access_token":"•••"' in out
+
+
+def test_dart_poll_retries_pending_krx_hourly(ctx, monkeypatch):
+    from bkkstock.jobs import dart_poll
+    from bkkstock.timeutil import KST
+    calls = []
+    monkeypatch.setattr(daily, "run", lambda c, d, force=False, only=None: calls.append((d, tuple(only))) or {"status": "ok"})
+    monkeypatch.setattr("bkkstock.timeutil.now_kst", lambda: dt.datetime(2026, 12, 1, 13, 0, tzinfo=KST))
+    rid = ctx.store.start_run("daily", dt.date(2026, 11, 30))
+    ctx.store.item(rid, "krx_prices", "pending", 0, True, "아직")
+    ctx.store.finish_run(rid, "partial", {})
+    assert dart_poll.retry_pending_krx(ctx) == "ok" and calls == [(dt.date(2026, 11, 30), ("krx_prices", "krx_index", "outlook"))]
+    assert dart_poll.retry_pending_krx(ctx) == "wait" and len(calls) == 1          # 1시간에 한 번만
+    monkeypatch.setattr("bkkstock.timeutil.now_kst", lambda: dt.datetime(2026, 12, 1, 8, 10, tzinfo=KST))
+    assert dart_poll.retry_pending_krx(ctx) == "skip"                               # 아침 작업 시간대엔 안 함
