@@ -292,6 +292,24 @@ def test_realestate_knowledge_page(client):
     assert 'class="on"' in page and "기발해" not in page            # 상단 메뉴는 '지식'이 켜짐
 
 
+def test_longterm_knowledge_page(client):
+    import json
+    from bkkstock.web import app as appmod
+    c, _ = client
+    assert c.get("/knowledge/longterm").status_code == 302           # 로그인 필요
+    login(c)
+    page = c.get("/knowledge/longterm").get_data(as_text=True)
+    for word in ("🧺 연금·ISA", "기준을 통과한 목록이지 지금 사라는 신호가 아닙니다", "360750", "IRP 안전", "위험자산",
+                 "반대로 보면", "금융투자협회", "나이를 넣으면"):
+        assert word in page, word
+    for word in ("수익률 순", "목표가 ", "급등"):
+        assert word not in page, word
+    appmod.ctx().store.meta_set("move_plan", json.dumps({"age": 40}))
+    page = c.get("/knowledge/longterm").get_data(as_text=True)
+    assert "60세 은퇴까지 <b>20년</b>" in page
+    assert 'href="/knowledge/longterm"' in c.get("/knowledge").get_data(as_text=True)
+
+
 def test_live_price_temporary_error_does_not_switch_market(client, monkeypatch):
     import httpx
     calls = []

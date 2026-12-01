@@ -306,3 +306,18 @@ a.srow { color: inherit; }
 .map-legend .sw.reg-both { background: var(--danger-bg); border-color: var(--danger); }
 .map-legend .sw.reg-partial { background: repeating-linear-gradient(45deg, var(--surface) 0 3px, var(--danger) 3px 4px); border-color: var(--danger); }
 .regmap:not(.zoom-seoul) .labels { display: none; }   /* 전체 보기에서는 글자가 너무 작아 숨김 */
+
+/* 연금·ISA 바구니 */
+.lt-row { padding: 12px 0; border-top: 1px solid var(--line); }
+.lt-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.lt-name { margin-right: 4px; }
+.lt-meta { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 4px; color: var(--fg-2); font-variant-numeric: tabular-nums; }
+.lt-note { margin-top: 2px; }
+.lt-acct { padding: 12px; border-radius: var(--r-md); background: var(--surface-2); margin: 8px 0; }
+.lt-acct .tbl { margin: 6px 0; background: transparent; }
+.lt-bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; margin: 8px 0 4px; background: var(--line); }
+.lt-bar i { display: block; height: 100%; }
+.lt-bar .eq { background: var(--accent); } .lt-bar .bd { background: var(--ok); } .lt-bar .gd { background: var(--warn); }
+.lt-acct td.num { white-space: nowrap; text-align: right; }
+.lt-pf > summary { flex-wrap: nowrap; gap: 10px; } .lt-pf > summary b { white-space: nowrap; flex-shrink: 0; }
+.lt-mx td { word-break: keep-all; } .lt-mx td:first-child { width: 32%; }

@@ -116,7 +116,8 @@ def test_option_expiry_and_events():
     assert [e["kind"] for e in ev] == ["금통위", "FOMC", "옵션만기"] and ev[0]["dday"] == 2
     assert "쿼드러플" in ev[2]["desc"]
     assert macro.schedule_gap(dt.date(2026, 11, 24)) is None
-    assert "FOMC" in macro.schedule_gap(dt.date(2027, 8, 1))                # 2027 10월 이후 FOMC 를 넣어야 함
+    assert macro.schedule_gap(dt.date(2027, 8, 1)) is None
+    assert "FOMC" in macro.schedule_gap(dt.date(2027, 9, 25))               # 2027-11-18 뒤 FOMC 를 넣어야 함
 
 
 def _fred(fail=()):

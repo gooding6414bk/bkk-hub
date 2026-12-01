@@ -425,6 +425,16 @@ def register_routes(app: Flask) -> None:
     def knowledge():
         return render_template("knowledge.html", nav="knowledge", ktab="finance")
 
+    @app.get("/knowledge/longterm")
+    def knowledge_longterm():
+        import json as _json
+        from ..analysis import longterm
+        try:
+            age = int(_json.loads(ctx().store.meta_get("move_plan") or "{}").get("age") or 0) or None
+        except (ValueError, TypeError, AttributeError):
+            age = None
+        return render_template("knowledge_longterm.html", nav="knowledge", ktab="longterm", v=longterm.view(age=age))
+
     @app.get("/knowledge/indicators")
     def knowledge_indicators():
         return render_template("knowledge_indicators.html", nav="indicators", ktab="", v=data.indicators(ctx()))

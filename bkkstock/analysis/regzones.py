@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
-CHECKED = "2026-11-25"
+CHECKED = "2026-12-01"
 
 
 class Zone(NamedTuple):
