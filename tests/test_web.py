@@ -512,3 +512,93 @@ def test_realestate_regulation_map_and_list(client):
     assert regzones.map_class("성남시 분당구") == "reg-both" and regzones.map_class("화성시") == "reg-partial"
     assert regzones.map_class("가평군") == ""
     assert "<script" not in open("bkkstock/web/static/regmap.svg", encoding="utf-8").read()
+
+
+def test_market_page_uses_read_only_kis_and_caches(client, monkeypatch):
+    import httpx
+    calls = []
+
+    def handler(req: httpx.Request):
+        if req.url.path == "/oauth2/tokenP":
+            return httpx.Response(200, json={"access_token": "T", "access_token_token_expired": "2099-01-01 00:00:00"})
+        tr = req.headers["tr_id"]
+        calls.append(tr)
+        assert tr in ("FHKST01010100", "FHPTJ04030000", "FHKUP03500200", "FHPIF05030200")   # 조회만 — 주문 tr_id 없음
+        assert "order" not in req.url.path and "trading" not in req.url.path
+        if tr == "FHPTJ04030000":
+            return httpx.Response(200, json={"rt_cd": "0", "output": [{
+                "prsn_ntby_tr_pbmn": "-866100", "frgn_ntby_tr_pbmn": "974200", "orgn_ntby_tr_pbmn": "-992900",
+                "etc_corp_ntby_tr_pbmn": "884800", "frgn_seln_tr_pbmn": "5000000"}]})
+        if tr == "FHKUP03500200":
+            return httpx.Response(200, json={"rt_cd": "0", "output1": {"bstp_nmix_prpr": "5348.86", "prdy_nmix": "5284.58",
+                                                                       "bstp_nmix_prdy_vrss": "64.28", "prdy_vrss_sign": "2"},
+                                             "output2": [{"stck_bsop_date": "20261202", "stck_cntg_hour": f"09{m:02d}00",
+                                                          "bstp_nmix_prpr": str(5300 + m)} for m in range(30)]})
+        if tr == "FHPIF05030200":
+            return httpx.Response(200, json={"rt_cd": "0", "output": [
+                {"futs_shrn_iscd": "101W12", "futs_prpr": "830.80", "futs_prdy_vrss": "10.30", "prdy_vrss_sign": "2",
+                 "futs_prdy_ctrt": "1.26", "hts_rmnn_dynu": "8"}]})
+        return httpx.Response(200, json={"rt_cd": "0", "output": {"stck_prpr": "100"}})
+    c, cx, datamod = _live_setup(client, monkeypatch, handler)
+    monkeypatch.setattr(cx.overseas, "quote", lambda sym: {"price": 100.0, "prev": 98.0, "change_pct": 2.04,
+                                                            "at": __import__("datetime").datetime(2026, 12, 1, 21, 0, tzinfo=__import__("datetime").timezone.utc)})
+    datamod._mkt_cache.clear()
+    page = c.get("/stocks/market").get_data(as_text=True)
+    for word in ("투자자별 매매동향", "-8,661", "+9,742", "기타법인", "5,348.86", "▲64.28", "코스피200 선물", "101W12", "830.80",
+                 "밤사이 미국", "+2.04%", "반대로 보면", "📈 시장"):
+        assert word in page, word
+    n = len(calls)
+    assert n == 5                                               # 코스피·코스닥 × (동향+분봉) + 선물
+    c.get("/stocks/market")
+    assert len(calls) == n                                      # 1분 안에 다시 누르면 받아 둔 값
+    cx.settings.values.pop("KIS_APP_KEY")
+    assert "키가 없어" in c.get("/stocks/market").get_data(as_text=True)
+
+
+def test_paper_trading_records_without_orders(client, monkeypatch):
+    calls = []
+    c, cx, datamod = _live_setup(client, monkeypatch, _kis_handler(calls))   # 주문 tr_id 가 오면 handler 가 실패시킨다
+    r = c.post("/stocks/paper", data={"side": "buy", "code": "000001", "qty": "10", "memo": ""})
+    assert r.status_code == 302
+    assert "산 이유" in c.get("/stocks/paper").get_data(as_text=True) and cx.store.paper_trades() == []
+    c.post("/stocks/paper", data={"side": "buy", "code": "000001", "qty": "10", "memo": "연습으로 사 봄"})
+    page = c.get("/stocks/paper").get_data(as_text=True)
+    t = cx.store.paper_trades()
+    assert len(t) == 1 and t[0]["price"] == 12345 and t[0]["fee"] == round(123450 * 0.00015) and "실제 주문 아님" in page
+    c.get("/stocks/paper")                                      # 새로고침해도 두 번 기록되지 않음 (POST 뒤 GET 으로 넘김)
+    assert len(cx.store.paper_trades()) == 1
+    c.post("/stocks/paper", data={"side": "sell", "code": "000001", "qty": "11"})
+    assert "많이 팔 수 없" in c.get("/stocks/paper").get_data(as_text=True)
+    c.post("/stocks/paper", data={"side": "sell", "code": "000001", "qty": "4"})
+    assert [x["side"] for x in cx.store.paper_trades()] == ["buy", "sell"] and cx.store.paper_trades()[1]["tax"] == round(4 * 12345 * 0.002)
+    assert c.post("/stocks/paper", data={"side": "buy", "code": "000001", "qty": "1", "memo": "csrf 없음"},
+                  headers={"X-CSRF": "bad"}).status_code in (400, 403)
+    c.post("/stocks/paper", data={"action": "reset", "cash0": "5000000"})
+    assert cx.store.paper_trades() == [] and "5,000,000" in c.get("/stocks/paper").get_data(as_text=True)
+
+
+def test_sim_page(client, monkeypatch):
+    import datetime as dt
+    c, appmod = client
+    cx = appmod.ctx()
+    login(c)
+    first = c.get("/stocks/paper/sim").get_data(as_text=True)
+    assert "그때 샀다면" in first and "살아남은 종목만" in first and "넣은 돈 → 지금" not in first    # 누르기 전엔 계산 안 함
+    seen = []
+
+    def fake(sym, range_="10y"):
+        seen.append(sym)
+        d, out, p = dt.date(2019, 1, 2), [], 100.0
+        while d < dt.date(2026, 11, 30):
+            if d.weekday() < 5:
+                p *= 1.0004 if (d.toordinal() // 200) % 3 else 0.998
+                out.append({"date": d, "close": p, "adj": p})
+            d += dt.timedelta(days=1)
+        return out
+    monkeypatch.setattr(cx.overseas, "adj_history", fake)
+    from bkkstock.web import data as datamod
+    datamod._mkt_cache.clear()
+    page = c.get("/stocks/paper/sim?code=005930&start=2020-01&mode=monthly&amount=50").get_data(as_text=True)
+    assert "넣은 돈 → 지금" in page and "가장 크게 빠졌을 때" in page and "KODEX 200" in page and "sim-val" in page
+    assert seen == ["005930.KS", "069500.KS"]
+    assert "입력을 확인" in c.get("/stocks/paper/sim?code=005930&start=xx").get_data(as_text=True)

@@ -405,6 +405,24 @@ def register_routes(app: Flask) -> None:
         return page("stocks.html", rows=rows, day=data.ref_day(ctx()), live=live, stab="mine", prefs=p,
                     sorts=prefsmod.WATCH_SORTS, views=prefsmod.WATCH_VIEWS)
 
+    @app.get("/stocks/market")
+    def stocks_market():
+        return render_template("stocks_market.html", nav="stocks", stab="market", v=data.market_live(ctx()))
+
+    @app.route("/stocks/paper", methods=["GET", "POST"])
+    def stocks_paper():
+        if request.method == "POST":           # 기록 뒤 다시 GET 으로 — 새로고침이 같은 매매를 두 번 기록하지 않게
+            ok, text = data.paper_order(ctx(), request.form)
+            session["paper_msg"] = {"ok": ok, "text": text}
+            return redirect(url_for("stocks_paper"))
+        msg = session.pop("paper_msg", None)
+        return render_template("stocks_paper.html", nav="stocks", stab="paper", v=data.paper_view(ctx()), msg=msg,
+                               pre=request.args.get("code") or "")
+
+    @app.get("/stocks/paper/sim")
+    def stocks_sim():
+        return render_template("stocks_sim.html", nav="stocks", stab="paper", v=data.sim_view(ctx(), request.args))
+
     @app.get("/stocks/calendar")
     def stocks_calendar():
         return render_template("stocks_calendar.html", nav="stocks", stab="calendar", c=data.stock_calendar(ctx()))

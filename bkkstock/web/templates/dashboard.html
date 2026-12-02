@@ -80,7 +80,7 @@
 {% macro w_market() %}
 {% set hm = d.home_market %}
 <section class="card" id="w-market">
-  <div class="sec-head"><h2>시장 한눈에</h2><a class="more" href="/indicators">지표 전체</a></div>
+  <div class="sec-head"><h2>시장 한눈에</h2><span><a class="more" href="/stocks/market">장중 시장</a> · <a class="more" href="/indicators">지표 전체</a></span></div>
   {% if hm and hm.cells %}
   <div class="hscroll">
     {% for c in hm.cells %}

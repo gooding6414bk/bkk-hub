@@ -208,6 +208,39 @@ class KisClient:
         rows = body.get("output2") or []
         return [r for r in rows if r.get("stck_bsop_date")]
 
+    # ---------- 시장 화면 (조회 전용, 새로고침할 때만) ----------
+    QUICK = {"attempts": 2, "timeout": 3.0}
+    MARKET_CODES = {"KOSPI": ("KSP", "0001"), "KOSDAQ": ("KSQ", "1001")}
+
+    def market_investor_now(self, market: str = "KOSPI") -> dict:
+        """시장별 투자자매매동향(시세) — 장중 그 시각까지 누적. 주체별 순매수 금액·수량."""
+        mk, sector = self.MARKET_CODES[market]
+        body, _ = self._get("/uapi/domestic-stock/v1/quotations/inquire-investor-time-by-market", "FHPTJ04030000",
+                            {"FID_INPUT_ISCD": mk, "FID_INPUT_ISCD_2": sector}, **self.QUICK)
+        out = body.get("output") or body.get("output1") or {}
+        if isinstance(out, list):
+            out = out[0] if out else {}
+        return out
+
+    def index_minutes(self, market: str = "KOSPI", seconds: int = 60) -> tuple[dict, list[dict]]:
+        """업종(지수) 분봉 — 오늘. (현재 지수 정보, 봉 목록)."""
+        _, sector = self.MARKET_CODES[market]
+        body, _ = self._get("/uapi/domestic-stock/v1/quotations/inquire-time-indexchartprice", "FHKUP03500200", {
+            "FID_COND_MRKT_DIV_CODE": "U", "FID_ETC_CLS_CODE": "0", "FID_INPUT_ISCD": sector,
+            "FID_INPUT_HOUR_1": str(seconds), "FID_PW_DATA_INCU_YN": "N"}, **self.QUICK)
+        head = body.get("output1") or {}
+        if isinstance(head, list):
+            head = head[0] if head else {}
+        return head, [r for r in (body.get("output2") or []) if r.get("stck_cntg_hour")]
+
+    def futures_board(self, market_cls: str = "") -> list[dict]:
+        """지수선물 전광판 — 월물별 현재가·잔존일수. market_cls 공백 = 코스피200 선물."""
+        body, _ = self._get("/uapi/domestic-futureoption/v1/quotations/display-board-futures", "FHPIF05030200", {
+            "FID_COND_MRKT_DIV_CODE": "F", "FID_COND_SCR_DIV_CODE": "20503", "FID_COND_MRKT_CLS_CODE": market_cls},
+            **self.QUICK)
+        rows = body.get("output") or body.get("output1") or []
+        return [r for r in rows if isinstance(r, dict) and r.get("futs_prpr")]
+
     def short_daily(self, code: str, start: dt.date, end: dt.date) -> list[dict]:
         body, _ = self._get("/uapi/domestic-stock/v1/quotations/daily-short-sale", "FHPST04830000", {
             "FID_COND_MRKT_DIV_CODE": "J",

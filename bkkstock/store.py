@@ -96,6 +96,11 @@ CREATE TABLE IF NOT EXISTS login_fails (
 );
 CREATE INDEX IF NOT EXISTS login_fails_at ON login_fails(at);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS paper_trades (      -- 모의투자 기록 (가상, 실제 주문 아님)
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT NOT NULL, code TEXT NOT NULL, name TEXT, side TEXT NOT NULL CHECK (side IN ('buy','sell')),
+  qty INTEGER NOT NULL, price REAL NOT NULL, price_src TEXT, fee REAL, tax REAL, memo TEXT
+);
 """
 
 _SAFE = re.compile(r"^[A-Za-z0-9_.-]+$")
@@ -417,6 +422,21 @@ class Store:
                    avg_price=excluded.avg_price, memo=excluded.memo""",
                 (code, name, kind, qty, avg_price, memo, iso_kst()),
             )
+
+    # ---------- 모의투자 (가상 기록) ----------
+    def paper_trades(self) -> list[dict]:
+        return self.query("SELECT * FROM paper_trades ORDER BY id")
+
+    def paper_add(self, code: str, name: str, side: str, qty: int, price: float, price_src: str,
+                  fee: float, tax: float, memo: str) -> None:
+        with self.db() as con:
+            con.execute("INSERT INTO paper_trades(ts, code, name, side, qty, price, price_src, fee, tax, memo) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                        (iso_kst(), normalize_code(code), name, side, int(qty), float(price), price_src, fee, tax, memo[:500]))
+
+    def paper_reset(self) -> int:
+        with self.db() as con:
+            return con.execute("DELETE FROM paper_trades").rowcount
 
     def remove_watch(self, code: str) -> None:
         with self.db() as con:

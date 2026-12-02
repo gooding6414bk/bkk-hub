@@ -89,6 +89,47 @@ class OverseasClient:
                 failed.append(sym)
         return rows, failed
 
+    def quote(self, symbol: str) -> dict:
+        """지금 값(장중이면 장중, 끝났으면 종가) — 시장 화면 '밤사이 미국'용. 전일 종가 대비."""
+        try:
+            r = self.http.get(URL.format(sym=symbol), params={"range": "1d", "interval": "5m"},
+                              headers={"User-Agent": "Mozilla/5.0"}, timeout=5.0)
+            meta = r.json()["chart"]["result"][0]["meta"]
+            price = float(meta["regularMarketPrice"])
+            prev = float(meta.get("chartPreviousClose") or meta.get("previousClose"))
+        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as e:
+            self.store.api_mark("overseas_live", False, f"{symbol}: {e}")
+            raise ApiError("overseas_live", "fetch", f"{symbol} 시세를 못 받았습니다") from e
+        self.store.api_mark("overseas_live", True)
+        at = dt.datetime.fromtimestamp(int(meta.get("regularMarketTime") or 0), tz=dt.timezone.utc)
+        return {"price": price, "prev": prev, "change_pct": (price / prev - 1) * 100 if prev else None, "at": at}
+
+    def adj_history(self, symbol: str, range_: str = "10y") -> list[dict]:
+        """배당을 다시 넣은 수정 종가 [{date, close, adj}] 오래된 순 — 과거 시뮬레이션용 (국내 종목은 005930.KS)."""
+        try:
+            r = self.http.get(URL.format(sym=symbol), params={"range": range_, "interval": "1d", "events": "div,split"},
+                              headers={"User-Agent": "Mozilla/5.0"}, timeout=10.0)
+            res = r.json()["chart"]["result"][0]
+        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as e:
+            self.store.api_mark("overseas_hist", False, f"{symbol}: {e}")
+            raise ApiError("overseas_hist", "fetch", f"{symbol} 과거 시세를 못 받았습니다") from e
+        offset = int(res.get("meta", {}).get("gmtoffset") or 0)
+        q = (res.get("indicators", {}).get("quote") or [{}])[0]
+        adj = ((res.get("indicators", {}).get("adjclose") or [{}])[0]).get("adjclose") or []
+        out = []
+        for i, ts in enumerate(res.get("timestamp") or []):
+            close = (q.get("close") or [None])[i] if i < len(q.get("close") or []) else None
+            a = adj[i] if i < len(adj) else None
+            if close is None:
+                continue
+            d = dt.datetime.fromtimestamp(ts + offset, tz=dt.timezone.utc).date()
+            out.append({"date": d, "close": float(close), "adj": float(a) if a is not None else float(close)})
+        if len(out) < 2:
+            self.store.api_mark("overseas_hist", False, f"{symbol}: 빈 응답")
+            raise ApiError("overseas_hist", "empty", f"{symbol} 과거 시세가 비어 있습니다")
+        self.store.api_mark("overseas_hist", True)
+        return out
+
     def test(self) -> str:
         rows = self.history("EWY", "5d")
         last = rows[-1]

@@ -1,0 +1,100 @@
+{% extends "base.html" %}{% import "_m.html" as m %}
+{% block title %}시장{% endblock %}
+{% macro pct(v, d=2) -%}{% if v is none %}<span class="muted">–</span>{% else %}<span class="{{ 'up' if v > 0 else 'down' if v < 0 else 'flat' }}">{{ '%+.*f' % (d, v) }}%</span>{% endif %}{%- endmacro %}
+{% macro eokv(v) -%}{% if v is none %}<span class="muted">–</span>{% else %}<span class="{{ 'up' if v > 0 else 'down' if v < 0 else 'flat' }}">{{ '{:+,.0f}'.format(v) }}</span>{% endif %}{%- endmacro %}
+{% block content %}
+{% include "_stock_tabs.html" %}
+
+<section class="card">
+  <div class="card-head"><h2>📈 오늘 시장</h2><span class="muted small">{{ v.at }} 조회</span></div>
+  <p class="muted small">새로고침할 때만 받아 옵니다(실시간 자동 갱신 아님). 투자자 동향·지수는 1분, 선물은 20초 안에 다시 누르면 받아 둔 값을 보여 줍니다.
+    <a href="" class="pill">↻ 새로고침</a></p>
+  {% if not v.kis_on and not v.demo %}<p class="warnbox small">한국투자증권 키가 없어 장중 값(투자자 동향·지수 흐름·선물)을 받을 수 없습니다. <a href="/apis" class="pill">키 넣기</a></p>{% endif %}
+  {% if v.errors %}<p class="t-warn small">일부를 받지 못했습니다: {{ v.errors | join(' · ') }}</p>{% endif %}
+</section>
+
+<div class="grid2">
+{% for mk, label in [('KOSPI', '코스피'), ('KOSDAQ', '코스닥')] %}{% set c = v.chart.get(mk) %}{% if c %}
+<section class="card mk-idx">
+  <div class="card-head"><h2>{{ label }}</h2><span class="muted small">오늘 1분 흐름</span></div>
+  <div class="mk-big"><b class="{{ 'up' if (c.chg or 0) > 0 else 'down' if (c.chg or 0) < 0 else '' }}">{{ '{:,.2f}'.format(c.last) }}</b>
+    {% if c.chg is not none %}<span class="{{ 'up' if c.chg > 0 else 'down' if c.chg < 0 else 'flat' }}">{{ '▲' if c.chg > 0 else '▼' if c.chg < 0 else '' }}{{ '%.2f' % (c.chg | abs) }} ({{ '%+.2f' % c.chg_pct }}%)</span>{% endif %}</div>
+  {{ c.svg | safe }}
+  <div class="muted small mk-axis"><span>09:00</span><span>점선 = 전일 종가 {{ '{:,.2f}'.format(c.prev) if c.prev }}</span><span>15:30</span></div>
+  <p class="muted small">시가 {{ '{:,.2f}'.format(c.open) if c.open else '–' }} · 고가 {{ '{:,.2f}'.format(c.high) if c.high else '–' }} · 저가 {{ '{:,.2f}'.format(c.low) if c.low else '–' }}</p>
+</section>
+{% endif %}{% endfor %}
+</div>
+
+{% if v.fut %}{% set f = v.fut %}
+<section class="card">
+  <div class="card-head"><h2>코스피200 선물</h2><span class="muted small">최근월물 {{ f.code }}{% if f.days_left is not none %} · 만기까지 {{ f.days_left | int }}일{% endif %}</span></div>
+  <div class="mk-big"><b class="{{ 'up' if (f.chg or 0) > 0 else 'down' if (f.chg or 0) < 0 else '' }}">{{ '%.2f' % f.price }}</b>
+    {% if f.chg is not none %}<span class="{{ 'up' if f.chg > 0 else 'down' if f.chg < 0 else 'flat' }}">{{ '▲' if f.chg > 0 else '▼' if f.chg < 0 else '' }}{{ '%.2f' % (f.chg | abs) }}{% if f.chg_pct is not none %} ({{ '%+.2f' % f.chg_pct }}%){% endif %}</span>{% endif %}</div>
+  <p class="muted small">고가 {{ f.high or '–' }} · 저가 {{ f.low or '–' }}{% if f.theory %} · 이론가 {{ '%.2f' % f.theory }}{% endif %}{% if f.oi %} · 미결제약정 {{ '{:,.0f}'.format(f.oi) }}계약{% endif %}</p>
+  <p class="muted small">선물은 현물보다 먼저·크게 움직이는 일이 많아 '지금 시장 분위기'를 보는 용도입니다. 장 끝난 뒤(15:45~)에도 야간 거래 전까지는 그날 값입니다.</p>
+</section>
+{% endif %}
+
+{% if v.flows %}
+<section class="card">
+  <div class="card-head"><h2>투자자별 매매동향</h2><span class="muted small">순매수 · 억 원</span></div>
+  <p class="muted small">장중에는 그 시각까지 누적, 장 마감 뒤에는 그날 값입니다.
+    <a href="https://finance.naver.com/sise/sise_trans_style.naver" target="_blank" rel="noopener" class="t-link">네이버 증권에서 비교 ↗</a></p>
+  <div class="grid2">
+  {% for mk, label in [('KOSPI', '코스피'), ('KOSDAQ', '코스닥')] %}{% set fl = v.flows.get(mk) %}{% if fl %}
+    <div class="lt-acct"><b>{{ label }}</b>
+      {% for r in fl.rows %}
+      <div class="mk-flow"><span>{{ r.label }}</span><b>{{ eokv(r.eok) }}</b>
+        <span class="mk-fbar"><i class="{{ 'pos' if r.eok > 0 else 'neg' }}" style="width: {{ '%.1f' % r.w }}%"></i></span></div>
+      {% endfor %}
+    </div>
+  {% endif %}{% endfor %}
+  </div>
+  <p class="muted small">숫자가 네이버와 크게 다르면 알려 주세요(응답 단위를 자동으로 맞추는데, 이번 응답은 '{{ (v.flows.values() | first).unit }}' 단위로 읽었습니다).</p>
+</section>
+{% endif %}
+
+<section class="card">
+  <div class="card-head"><h2>내 종목 투자자 수급</h2><span class="muted small">순매수 · 억 원{% if v.watch_flows.day %} · {{ v.watch_flows.day.month }}/{{ v.watch_flows.day.day }} 기준{% endif %}</span></div>
+  {% if v.watch_flows.rows %}
+  <div class="tbl-wrap"><table class="tbl compact">
+    <thead><tr><th>종목</th><th class="num">개인</th><th class="num">외국인</th><th class="num">기관</th></tr></thead>
+    <tbody>{% for r in v.watch_flows.rows %}
+      <tr><td><a href="/stocks/{{ r.code }}#s-flow">{{ r.name }}</a></td><td class="num">{{ eokv(r.prsn) }}</td><td class="num">{{ eokv(r.frgn) }}</td><td class="num">{{ eokv(r.orgn) }}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  <p class="muted small">저녁 수집(20:30) 자료라 장중에는 전 거래일 값입니다. 종목을 누르면 5·20·60일 누적과 기관 세부가 나옵니다.</p>
+  {% else %}<p class="empty">관심·보유 종목이 없거나 아직 수급 자료가 없습니다.</p>{% endif %}
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>🌙 밤사이 미국</h2><span class="muted small">참고</span></div>
+  {% if v.us %}
+  <div class="mk-us">{% for q in v.us %}
+    <div class="lt-acct"><span class="small">{{ q.label }}</span><b>{{ pct(q.change_pct) }}</b><span class="muted small">{{ q.when }}</span></div>
+  {% endfor %}</div>
+  {% endif %}
+  {% set h = v.hint %}
+  {% if h and h.est is not none %}
+  <div class="mk-hint {{ '' if h.better else 'weak' }}">
+    <span class="small">{{ h.target.month }}/{{ h.target.day }} 코스피 시가 참고값</span>
+    <b>{{ pct(h.est * 100) }}</b>
+    <span class="small">보통 범위 {{ '%+.2f' % (h.lo * 100) }}% ~ {{ '%+.2f' % (h.hi * 100) }}%{% if v.kospi_close %} · 지수로 약 {{ '{:,.0f}'.format(v.kospi_close * (1 + h.lo)) }} ~ {{ '{:,.0f}'.format(v.kospi_close * (1 + h.hi)) }}{% endif %}</span>
+  </div>
+  <p class="small">밤사이 EWY(미국장 시가→종가) {{ '%+.2f' % (h.ewy * 100) }}% × 계수 {{ '%.2f' % h.beta }} (이 보드의 최근 {{ h.n }}거래일 자료로 잡은 값).
+    {% if h.better %}최근 {{ h.tested }}일 성적: 평균 오차 <b>{{ '%.2f' % (h.mae * 100) }}%p</b> — '어제 종가 그대로'({{ '%.2f' % (h.mae_zero * 100) }}%p)보다 잘 맞혔습니다.
+    {% else %}<span class="t-warn">최근 {{ h.tested }}일 성적: 평균 오차 {{ '%.2f' % (h.mae * 100) }}%p로 '어제 종가 그대로'({{ '%.2f' % (h.mae_zero * 100) }}%p)보다 낫지 않습니다 — 이 숫자는 참고하지 마세요.</span>{% endif %}</p>
+  {% elif h %}
+  <p class="muted small">미국장이 끝나면(한국 아침 6시 무렵, 7:30 수집 뒤) {{ h.target.month }}/{{ h.target.day }} 시가 참고값이 나옵니다.</p>
+  {% else %}<p class="muted small">밤사이 해외 자료나 지난 시세가 아직 모자라 시가 참고값을 낼 수 없습니다.</p>{% endif %}
+  <p class="muted small">시가 갭만 봅니다(종가 방향이 아님). 시가에 이미 반영된 뒤 따라 사면 늦는 경우가 많고, 밤사이 뉴스·환율이 크면 크게 틀립니다. 매수·매도 신호가 아닙니다.</p>
+</section>
+
+<section class="card pov">
+  <div class="card-head"><h2>반대로 보면</h2></div>
+  <p class="con"><b>"외국인이 사면 오른다"</b> — 같은 날엔 같이 움직이는 게 맞지만, 오늘 순매수를 보고 내일 사서 이긴다는 근거는 약합니다. 수급은 '이미 일어난 일'의 기록입니다.</p>
+  <p class="con"><b>장중 숫자는 계속 바뀝니다</b> — 오전의 대량 순매도가 오후에 뒤집히는 날이 흔합니다. 분봉을 자주 볼수록 사고팔 횟수가 늘고, 횟수가 늘면 수익률은 대개 떨어집니다.</p>
+  <p class="mine"><b>우리 기준</b>: 이 화면은 '오늘 왜 이렇게 움직였나'를 이해하는 용도입니다. 사고팔지는 <a href="/stocks" class="t-link">내 종목</a>의 위험 신호와 원래 계획으로 정하세요.</p>
+</section>
+{% endblock %}

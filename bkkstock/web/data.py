@@ -59,7 +59,7 @@ def universe_index(ctx: Ctx) -> pd.DataFrame:
         p = ctx.store.read_clean("prices_krx", day) if day else None
         if p is not None and not p.empty:
             df = p.reindex(columns=["code", "name", "market"])      # 예전 자료에 market 열이 없어도 깨지지 않게
-            df["market"] = df["market"].fillna("")
+            df["market"] = df["market"].astype("object").fillna("")
         else:
             df = pd.DataFrame(columns=["code", "name", "market"])
     else:
@@ -972,3 +972,286 @@ def gibalhae_summary() -> dict | None:
     required = ("json2video", "youtube_token")       # 쇼츠 제작·올리기에 꼭 필요한 것 (keys.GUIDE 이름)
     missing = [v["label"] for k, v in kp.items() if k in required and not v["set"]]
     return {"days": days, "todo": todo[:6], "keys_missing": missing}
+
+
+# ---------- 시장 화면 (장중 투자자 동향·분봉·선물·밤사이 미국) ----------
+# 새로고침할 때만 묻는다. 여러 사람이 연달아 눌러도 아래 시간 안에는 받아 둔 값을 쓴다 (KIS 초당 호출 제한·리소스).
+MKT_TTL = {"flows": 60, "chart": 60, "fut": 20, "us": 300}
+MKT_BUDGET = 6.0
+_mkt_cache: dict = {}            # key -> (time, value)
+_mkt_lock = threading.Lock()
+US_LIVE = [("EWY", "EWY (미국 상장 한국)"), ("NQ=F", "나스닥100 선물"), ("^SOX", "필라델피아 반도체"), ("KRW=X", "원/달러")]
+
+
+def _mkt_get(key: str, ttl: float, fn, errors: list, started: float):
+    hit = _mkt_cache.get(key)
+    if hit and time.time() - hit[0] < ttl:
+        return hit[1]
+    if time.monotonic() - started > MKT_BUDGET:
+        return hit[1] if hit else None
+    try:
+        v = fn()
+    except ApiError as e:
+        errors.append(f"{key}: {e}")
+        return hit[1] if hit else None
+    except Exception as e:  # noqa: BLE001 — 한 칸이 실패해도 화면은 뜬다
+        errors.append(f"{key}: {type(e).__name__}")
+        return hit[1] if hit else None
+    _mkt_cache[key] = (time.time(), v)
+    return v
+
+
+@lru_cache(maxsize=2)
+def _hint_cached(data_dir: str, day: str, mtime: float, ov_mtime: float, hour: str):
+    from ..analysis import marketlive
+    from ..store import Store
+    return marketlive.open_hint(Store(data_dir), dt.date.fromisoformat(day))
+
+
+def market_live(ctx: Ctx) -> dict:
+    from ..analysis import marketlive as ml
+    now = now_kst()
+    out: dict = {"at": now.strftime("%m/%d %H:%M:%S"), "errors": [], "kis_on": False, "demo": ctx.settings.demo,
+                 "flows": {}, "chart": {}, "fut": None, "us": [], "hint": None}
+    kis_on = bool(ctx.settings.get("KIS_APP_KEY") and ctx.settings.get("KIS_APP_SECRET")) and not ctx.settings.demo
+    out["kis_on"] = kis_on
+    started = time.monotonic()
+    got_lock = _mkt_lock.acquire(timeout=MKT_BUDGET + 2)
+    try:
+        if ctx.settings.demo:
+            out.update(_demo_market())
+        elif kis_on:
+            for mk in ("KOSPI", "KOSDAQ"):
+                f = _mkt_get(f"flows:{mk}", MKT_TTL["flows"], lambda mk=mk: ml.parse_flows(ctx.kis.market_investor_now(mk)),
+                             out["errors"], started)
+                if f:
+                    out["flows"][mk] = f
+                c = _mkt_get(f"chart:{mk}", MKT_TTL["chart"], lambda mk=mk: ml.parse_minutes(*ctx.kis.index_minutes(mk, 60)),
+                             out["errors"], started)
+                if c:
+                    out["chart"][mk] = dict(c, svg=ml.spark_svg(c["points"], c["prev"]))
+            out["fut"] = _mkt_get("fut", MKT_TTL["fut"], lambda: ml.front_future(ctx.kis.futures_board("")),
+                                  out["errors"], started)
+        if not ctx.settings.demo:
+            for sym, label in US_LIVE:
+                q = _mkt_get(f"us:{sym}", MKT_TTL["us"], lambda sym=sym: ctx.overseas.quote(sym), out["errors"], started)
+                if q:
+                    out["us"].append(dict(q, symbol=sym, label=label,
+                                          when=q["at"].astimezone(dt.timezone(dt.timedelta(hours=9))).strftime("%m/%d %H:%M")))
+    finally:
+        if got_lock:
+            _mkt_lock.release()
+    day = ref_day(ctx)
+    if day:
+        try:
+            out["hint"] = _hint_cached(ctx.store.data_dir.as_posix(), day.isoformat(), _mtime(ctx), _overseas_mtime(ctx),
+                                       now.strftime("%Y%m%d%H"))
+        except Exception as e:  # noqa: BLE001
+            out["errors"].append(f"hint: {type(e).__name__}")
+        kospi = next((ix for ix in (market_overview(ctx) or {}).get("index", []) if ix.get("name") == "코스피"), None)
+        out["kospi_close"] = _num(kospi.get("close")) if kospi else None
+    out["watch_flows"] = watch_flows(ctx)
+    return out
+
+
+def watch_flows(ctx: Ctx) -> dict:
+    """관심·보유 종목의 가장 최근 수집일 투자자별 순매수(억 원). 저녁 수집분이라 장중엔 전날 것."""
+    watch = ctx.store.watchlist()
+    day = ref_day(ctx)
+    if not watch or not day:
+        return {"rows": [], "day": None}
+    codes = [w["code"] for w in watch]
+    inv = investor_history(ctx.store, day, 5, codes=codes)
+    if inv.empty:
+        return {"rows": [], "day": None}
+    last = inv["date"].max()
+    inv = inv[inv["date"] == last]
+    unit = flowmod.unit_factor(inv)
+    rows = []
+    names = {w["code"]: w.get("name") or name_of(ctx, w["code"]) or w["code"] for w in watch}
+    for r in inv.to_dict("records"):
+        def eok(k):
+            v = _num(r.get(k))
+            return v * unit / 1e8 if v is not None else None
+        rows.append({"code": r["code"], "name": names.get(r["code"], r["code"]), "prsn": eok("prsn_ntby_tr_pbmn"),
+                     "frgn": eok("frgn_ntby_tr_pbmn"), "orgn": eok("orgn_ntby_tr_pbmn")})
+    order = {c: i for i, c in enumerate(codes)}
+    rows.sort(key=lambda x: order.get(x["code"], 999))
+    return {"rows": rows, "day": last}
+
+
+def _demo_market() -> dict:
+    from ..analysis import marketlive as ml
+    import math as _m
+    pts = [(f"{9 + i // 60:02d}{i % 60:02d}", 3375 + 18 * _m.sin(i / 40) + i * 0.05) for i in range(0, 300, 5)]
+    head = {"bstp_nmix_prpr": f"{pts[-1][1]:.2f}", "prdy_nmix": "3375.33", "bstp_nmix_oprc": "3380.10",
+            "bstp_nmix_hgpr": "3396.00", "bstp_nmix_lwpr": "3361.20"}
+    c = ml.parse_minutes(head, [{"stck_bsop_date": "20261123", "stck_cntg_hour": t + "00", "bstp_nmix_prpr": v} for t, v in pts])
+    flows = {"KOSPI": ml.parse_flows({"prsn_ntby_tr_pbmn": "-866100", "frgn_ntby_tr_pbmn": "974200",
+                                      "orgn_ntby_tr_pbmn": "-992900", "etc_corp_ntby_tr_pbmn": "884800",
+                                      "frgn_seln_tr_pbmn": "5000000"}),
+             "KOSDAQ": ml.parse_flows({"prsn_ntby_tr_pbmn": "-35300", "frgn_ntby_tr_pbmn": "179800",
+                                       "orgn_ntby_tr_pbmn": "-140300", "frgn_seln_tr_pbmn": "900000"})}
+    fut = {"code": "101W12", "name": "KOSPI200 F 202612", "price": 455.80, "chg": 5.3, "chg_pct": 1.18, "high": 457.1,
+           "low": 451.0, "days_left": 17, "theory": 455.2, "oi": 210000, "volume": 180000}
+    return {"flows": flows, "chart": {"KOSPI": dict(c, svg=ml.spark_svg(c["points"], c["prev"]))}, "fut": fut,
+            "us": [{"symbol": "EWY", "label": "EWY (미국 상장 한국)", "price": 98.2, "prev": 97.5, "change_pct": 0.72,
+                    "when": "11/21 06:00"}]}
+
+
+# ---------- 모의투자 (가상 매매 · 과거 시뮬레이션) ----------
+def _paper_cash0(ctx: Ctx) -> float:
+    from ..analysis import paper
+    try:
+        return float(ctx.store.meta_get("paper.cash0") or paper.CASH0)
+    except ValueError:
+        return float(paper.CASH0)
+
+
+def _price_now(ctx: Ctx, code: str) -> tuple[float | None, str]:
+    """(값, 출처) — 현재가가 되면 현재가, 아니면 마지막 종가."""
+    live = live_quotes(ctx, [code])
+    q = live["quotes"].get(code)
+    if q and q.get("price"):
+        return float(q["price"]), f"현재가 {q['at']}"
+    day = ref_day(ctx)
+    if day:
+        p = ctx.store.read_clean("prices_krx", day)
+        if p is not None and not p.empty:
+            hit = p[p["code"].astype(str) == code]
+            if not hit.empty and _num(hit.iloc[0].get("close")):
+                return float(_num(hit.iloc[0]["close"])), f"{day:%m/%d} 종가"
+    return None, ""
+
+
+def paper_view(ctx: Ctx) -> dict:
+    from ..analysis import paper
+    trades = ctx.store.paper_trades()
+    cash0 = _paper_cash0(ctx)
+    pos, cash, problems = paper.replay(trades, cash0)
+    held = [c for c, p in pos.items() if p.qty]
+    prices = {}
+    live = live_quotes(ctx, held) if held else {"quotes": {}}
+    for c in held:
+        q = live["quotes"].get(c)
+        prices[c] = q["price"] if q else _price_now(ctx, c)[0]
+    s = paper.summary(pos, cash, prices, cash0)
+    s.update(trades=list(reversed(trades))[:50], n_trades=len(trades), problems=problems,
+             watch=ctx.store.watchlist(), fee=paper.FEE, tax=paper.SELL_TAX)
+    return s
+
+
+def paper_order(ctx: Ctx, form) -> tuple[bool, str]:
+    from ..analysis import paper
+    from ..store import normalize_code
+    if form.get("action") == "reset":
+        try:
+            cash0 = int(str(form.get("cash0") or paper.CASH0).replace(",", ""))
+        except ValueError:
+            return False, "시작 금액은 숫자로"
+        if not 1_000_000 <= cash0 <= 10_000_000_000:
+            return False, "시작 금액은 100만 원 ~ 100억 원"
+        n = ctx.store.paper_reset()
+        ctx.store.meta_set("paper.cash0", str(cash0))
+        return True, f"기록 {n}건을 지우고 가상 현금 {cash0:,}원으로 다시 시작합니다."
+    side = form.get("side")
+    if side not in ("buy", "sell"):
+        return False, "사기·팔기를 고르세요"
+    try:
+        code = normalize_code(form.get("code") or "")
+        qty = int(str(form.get("qty") or "0").replace(",", ""))
+    except ValueError:
+        return False, "종목코드·수량을 확인하세요"
+    memo = (form.get("memo") or "").strip()
+    if side == "buy" and len(memo) < 5:
+        return False, "산 이유를 한 줄(5자 이상) 남겨 주세요 — 나중에 판단을 돌아보는 데 씁니다"
+    name = name_of(ctx, code) or code
+    price, src = _price_now(ctx, code)
+    pos, cash, _ = paper.replay(ctx.store.paper_trades(), _paper_cash0(ctx))
+    held = pos[code].qty if code in pos else 0
+    err = paper.check(side, qty, price or 0, cash, held)
+    if err:
+        return False, err
+    fee, tax = paper.costs(side, qty, price)
+    ctx.store.paper_add(code, name, side, qty, price, src, fee, tax, memo)
+    return True, f"{name} {qty:,}주 {'샀다고' if side == 'buy' else '팔았다고'} 기록했습니다 ({src} {price:,.0f}원, 실제 주문 아님)."
+
+
+SIM_TTL = 6 * 3600
+
+
+def _sim_series(ctx: Ctx, symbol: str) -> list[tuple[dt.date, float]]:
+    hit = _mkt_cache.get(f"sim:{symbol}")
+    if hit and time.time() - hit[0] < SIM_TTL:
+        return hit[1]
+    if ctx.settings.demo:
+        import math as _m
+        import random
+        rnd = random.Random(symbol)
+        d, p, out = dt.date(2016, 1, 4), 100.0, []
+        while d <= now_kst().date():
+            if d.weekday() < 5:
+                p *= 1 + rnd.gauss(0.0004, 0.018) + 0.002 * _m.sin(d.toordinal() / 300)
+                out.append((d, p))
+            d += dt.timedelta(days=1)
+    else:
+        out = [(r["date"], r["adj"]) for r in ctx.overseas.adj_history(symbol, "max")]
+    _mkt_cache[f"sim:{symbol}"] = (time.time(), out)
+    return out
+
+
+SIM_BENCH = ("069500.KS", "KODEX 200 (코스피200, 배당 포함)")
+
+
+def sim_view(ctx: Ctx, args) -> dict:
+    from ..analysis import sim
+    from ..store import normalize_code
+    watch = ctx.store.watchlist()
+    today = now_kst().date()
+    out: dict = {"watch": watch, "run": None, "bench": None, "error": None}
+    code = args.get("code") or (watch[0]["code"] if watch else "005930")
+    try:
+        code = normalize_code(code)
+        y, m = (int(x) for x in (args.get("start") or f"{today.year - 5}-{today.month:02d}").split("-")[:2])
+        start = dt.date(y, m, 1)
+        amount = int(str(args.get("amount") or "1000").replace(",", "")) * 10_000
+    except (ValueError, TypeError):
+        out["error"] = "입력을 확인하세요 (시작은 2020-01 처럼, 금액은 만 원 단위 숫자)"
+        return out
+    monthly = args.get("mode") == "monthly"
+    if not monthly and args.get("amount") is None:
+        amount = 10_000_000
+    if monthly and args.get("amount") is None:
+        amount = 500_000
+    start = min(max(start, dt.date(2000, 1, 1)), today - dt.timedelta(days=30))
+    out.update(code=code, name=name_of(ctx, code) or code, start=f"{start:%Y-%m}", amount=amount, monthly=monthly,
+               bench_name=SIM_BENCH[1])
+    if not args.get("code"):
+        return out                           # 처음 열 때는 입력 칸만 (누르기 전엔 외부 호출 없음)
+    df = universe_index(ctx)
+    hit = df[df["code"] == code] if not df.empty else df
+    market = str(hit.iloc[0]["market"]) if len(hit) else ""
+    try:
+        series = _sim_series(ctx, sim.yahoo_symbol(code, market))
+    except ApiError as e:
+        if not market:
+            try:
+                series = _sim_series(ctx, f"{code}.KQ")
+            except ApiError:
+                out["error"] = str(e)
+                return out
+        else:
+            out["error"] = str(e)
+            return out
+    run = sim.simulate(series, start, today, amount, monthly)
+    if not run:
+        out["error"] = "그 기간의 시세가 없습니다 (상장 전이거나 자료가 없음)"
+        return out
+    real_start = run.curve[0][0]
+    try:
+        bench = sim.simulate(_sim_series(ctx, SIM_BENCH[0]), real_start, today, amount, monthly)
+    except ApiError:
+        bench = None
+    out.update(run=run, bench=bench, real_start=real_start, first_listed=series[0][0] if series else None,
+               svg=sim.curve_svg(run, bench))
+    return out

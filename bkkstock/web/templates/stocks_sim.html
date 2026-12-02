@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}그때 샀다면{% endblock %}
+{% macro won(v) -%}{% if v >= 100000000 %}{{ '%.2f' % (v / 100000000) }}억{% else %}{{ '{:,.0f}'.format(v / 10000) }}만{% endif %}{%- endmacro %}
+{% macro pct(v, d=1) -%}{% if v is none %}<span class="muted">–</span>{% else %}<span class="{{ 'up' if v > 0 else 'down' if v < 0 else 'flat' }}">{{ '%+.*f' % (d, v * 100) }}%</span>{% endif %}{%- endmacro %}
+{% macro runcol(r, title) -%}
+<div class="lt-acct">
+  <b>{{ title }}</b>
+  <div class="tiles">
+    <div class="tile"><span class="k">넣은 돈 → 지금</span><span class="v">{{ won(r.invested) }} → {{ won(r.value) }}원</span></div>
+    <div class="tile"><span class="k">수익률{% if r.cagr is not none %} (연 {{ '%+.1f' % (r.cagr * 100) }}%){% endif %}</span><span class="v">{{ pct(r.ret) }}</span></div>
+    <div class="tile"><span class="k">가장 크게 빠졌을 때</span><span class="v">{{ pct(r.mdd) }}</span>
+      {% if r.mdd_peak %}<span class="small muted">{{ r.mdd_peak.strftime('%y.%m') }} → {{ r.mdd_trough.strftime('%y.%m') }}</span>{% endif %}</div>
+    <div class="tile"><span class="k">{{ '원금 아래였던 날' if v.monthly else '고점 회복까지 가장 오래' }}</span><span class="v">{{ '{:,}'.format(r.under_days) }}거래일</span>
+      {% if r.worst_year is not none %}<span class="small muted">1년 보유 최악 {{ pct(r.worst_year) }}</span>{% endif %}</div>
+  </div>
+</div>
+{%- endmacro %}
+{% block content %}
+{% include "_stock_tabs.html" %}
+<div class="sec-chips"><a class="chip lg" href="/stocks/paper">🧪 가상 매매</a><a class="chip lg own" href="/stocks/paper/sim">⏪ 그때 샀다면</a></div>
+
+<section class="card">
+  <div class="card-head"><h2>⏪ 그때 샀다면</h2><span class="muted small">과거 시뮬레이션</span></div>
+  <p class="small">과거 어느 달에 한 번에 샀다면, 또는 그때부터 매달 샀다면 지금 어떻게 됐을지 봅니다. 같은 기간 코스피200(KODEX 200)과 나란히 놓고,
+    <b>수익률보다 '중간에 얼마나 빠졌나'</b>를 같이 봅니다 — 그 낙폭을 실제로 견딜 수 있었는지가 핵심입니다.</p>
+  <form method="get" action="/stocks/paper/sim" class="paper-form">
+    <label class="small">종목
+      <input name="code" list="sim-codes" required inputmode="numeric" maxlength="7" value="{{ v.code }}" placeholder="종목코드 6자리"></label>
+    <datalist id="sim-codes">{% for w in v.watch %}<option value="{{ w.code }}">{{ w.name }}</option>{% endfor %}<option value="069500">KODEX 200</option><option value="360750">TIGER 미국S&amp;P500</option></datalist>
+    <div class="row2">
+      <label class="small">시작 (연-월) <input name="start" type="month" value="{{ v.start }}" min="2000-01"></label>
+      <label class="small">방식
+        <select name="mode"><option value="lump" {{ 'selected' if not v.monthly }}>한 번에 (목돈)</option><option value="monthly" {{ 'selected' if v.monthly }}>매달 (적립)</option></select></label>
+    </div>
+    <label class="small">금액 (만 원{{ ', 매달' if v.monthly }}) <input name="amount" inputmode="numeric" value="{{ (v.amount // 10000) if v.amount }}"></label>
+    <button type="submit" class="btn">돌려 보기</button>
+  </form>
+  {% if v.error %}<p class="warnbox small">{{ v.error }}</p>{% endif %}
+</section>
+
+{% if v.run %}{% set r = v.run %}
+<section class="card">
+  <div class="card-head"><h2>{{ v.name }}</h2><span class="muted small">{{ v.real_start.strftime('%Y.%m.%d') }} ~ 오늘 · {{ '매달 ' if v.monthly }}{{ won(v.amount) }}원</span></div>
+  {{ v.svg | safe }}
+  <div class="sim-legend small muted"><span><i></i>평가액</span><span><i class="inv"></i>넣은 돈</span>{% if v.bench %}<span><i class="bench"></i>{{ v.bench_name }}</span>{% endif %}</div>
+  <div class="grid2">
+    {{ runcol(r, v.name) }}
+    {% if v.bench %}{{ runcol(v.bench, v.bench_name) }}{% endif %}
+  </div>
+  <p class="muted small">가격은 배당을 다시 넣은 수정 종가(세금·수수료 전, 야후 파이낸스 비공식 자료). 낙폭은 가격 고점 대비입니다.</p>
+</section>
+{% endif %}
+
+<section class="card pov">
+  <div class="card-head"><h2>반대로 보면</h2></div>
+  <p class="con"><b>살아남은 종목만 고르게 됩니다</b> — 지금 아는 종목을 과거로 돌리면, 그 사이 망하거나 밀려난 종목은 애초에 떠올리지 않습니다. 결과가 실제보다 좋아 보이는 이유입니다.</p>
+  <p class="con"><b>지나고 보면 다 쉬워 보입니다</b> — '가장 크게 빠졌을 때' 숫자를 그 당시에 겪었다고 생각해 보세요. 그때 팔지 않고 버텼을지가 진짜 질문입니다.</p>
+  <p class="con"><b>과거 수익률은 앞날을 약속하지 않습니다</b> — 좋은 결과가 나온 기간을 골라 보면 어떤 종목이든 좋아 보입니다. 시작 달을 몇 번 바꿔 보세요.</p>
+  <p class="mine"><b>쓰는 법</b>: 한 번에 vs 매달을 같은 종목·같은 시작으로 비교해 보세요. 매달 사기는 수익률이 낮게 나올 때도 많지만, 낙폭을 견디기 훨씬 쉽습니다.</p>
+</section>
+{% endblock %}
