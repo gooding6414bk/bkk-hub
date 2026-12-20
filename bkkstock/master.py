@@ -56,6 +56,8 @@ KOSPI_MAP = {
     'SPAC': 'spac', '상장일자': 'listed_date', '상장주수': 'listed_shares', '시가총액': 'mktcap_eok',
     '우선주': 'preferred', '기준가': 'base_price', '저유동성': 'low_liquidity', '전일거래량': 'prev_volume',
     '증자구분': 'capital_increase', '락구분': 'ex_rights', 'KOSPI200섹터업종': 'kospi200_sector',
+    '지수업종대분류': 'sector_l', '지수업종중분류': 'sector_m', '매출액': 'sales', '영업이익': 'op_income',
+    'ROE': 'roe', '기준년월': 'fin_ym',
 }
 KOSDAQ_MAP = {
     '증권그룹구분코드': 'group', '거래정지 여부': 'halted', '정리매매 여부': 'liquidation',
@@ -67,11 +69,15 @@ KOSDAQ_MAP = {
     '주식 기준가': 'base_price', '저유동성종목 여부': 'low_liquidity', '전일 거래량': 'prev_volume',
     '증자 구분 코드': 'capital_increase', '락구분 코드': 'ex_rights',
     '(코스닥)투자주의환기종목여부': 'caution_alert',
+    '지수업종 대분류 코드': 'sector_l', '지수 업종 중분류 코드': 'sector_m', '매출액': 'sales', '영업이익': 'op_income',
+    'ROE(자기자본이익률)': 'roe', '기준년월': 'fin_ym',
 }
 KEEP = ['code', 'std_code', 'name', 'market', 'group', 'halted', 'liquidation', 'administrative',
         'market_warning', 'warning_notice', 'unfaithful_disclosure', 'short_term_overheat', 'short_overheat',
         'abnormal_surge', 'spac', 'caution_alert', 'listed_date', 'listed_shares', 'mktcap_eok', 'preferred',
-        'base_price', 'low_liquidity', 'prev_volume', 'capital_increase', 'ex_rights']
+        'base_price', 'low_liquidity', 'prev_volume', 'capital_increase', 'ex_rights',
+        # 동종업계 비교용 (증권사 마스터 재무값: 매출·영업이익은 억 원, 기준년월 자료. 당기순이익 칸은 5자리라 잘려서 쓰지 않는다)
+        'sector_l', 'sector_m', 'sales', 'op_income', 'roe', 'fin_ym']
 
 MARKET_WARNING = {"00": "", "01": "투자주의", "02": "투자경고", "03": "투자위험"}
 

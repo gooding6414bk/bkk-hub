@@ -602,3 +602,20 @@ def test_sim_page(client, monkeypatch):
     assert "넣은 돈 → 지금" in page and "가장 크게 빠졌을 때" in page and "KODEX 200" in page and "sim-val" in page
     assert seen == ["005930.KS", "069500.KS"]
     assert "입력을 확인" in c.get("/stocks/paper/sim?code=005930&start=xx").get_data(as_text=True)
+
+
+def test_find_page_and_peer_block(client):
+    from tests.test_peers import _uni
+    import datetime as dt
+    c, appmod = client
+    cx = appmod.ctx()
+    cx.store.write_clean("universe", dt.date(2026, 11, 20), _uni())
+    login(c)
+    page = c.get("/stocks/find?roe_min=11&op_pos=1").get_data(as_text=True)
+    for word in ("🔍 찾기", "화학7", "ROE 15% 이상", "일부러 없습니다", "반대로 보면"):
+        assert word in page, word
+    assert "급등" not in page and "거래량 순위" not in page.replace("거래량 순위는 일부러", "")
+    assert "화학0<" not in page and "2종목" in page                                   # ROE 5% 라 빠짐 (화학6·7만)
+    from bkkstock.web import data as datamod
+    pr = datamod.peers_for(cx, "000007")
+    assert pr["sector_name"] == "화학" and pr["n"] >= 5

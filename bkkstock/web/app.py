@@ -405,6 +405,10 @@ def register_routes(app: Flask) -> None:
         return page("stocks.html", rows=rows, day=data.ref_day(ctx()), live=live, stab="mine", prefs=p,
                     sorts=prefsmod.WATCH_SORTS, views=prefsmod.WATCH_VIEWS)
 
+    @app.get("/stocks/find")
+    def stocks_find():
+        return render_template("stocks_find.html", nav="stocks", stab="find", v=data.find_view(ctx(), request.args))
+
     @app.get("/stocks/market")
     def stocks_market():
         return render_template("stocks_market.html", nav="stocks", stab="market", v=data.market_live(ctx()))

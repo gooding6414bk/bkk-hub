@@ -86,7 +86,7 @@ def ctx(settings):
                            TELEGRAM_BOT_TOKEN="1:x", TELEGRAM_CHAT_ID="9")
     c = make_ctx(settings)
     http = httpx.Client(transport=httpx.MockTransport(router))
-    for cl in (c.kis, c.krx, c.dart, c.tg):
+    for cl in (c.kis, c.krx, c.dart, c.tg, c.overseas, c.ecos, c.fred):   # 시험은 바깥 인터넷에 나가지 않는다
         cl.http = http
     c.kis.limiter = RateLimiter(10_000)
     c.tg._last = -10

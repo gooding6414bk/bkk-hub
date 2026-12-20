@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}종목 찾기{% endblock %}
+{% macro eok(v) -%}{% if v is none %}–{% elif v >= 10000 %}{{ '%.1f' % (v / 10000) }}조{% else %}{{ '{:,.0f}'.format(v) }}억{% endif %}{%- endmacro %}
+{% macro qs(extra) -%}{% set a = dict(v.args) %}{% for k, val in extra.items() %}{% set _ = a.update({k: val}) %}{% endfor %}?{{ a | urlencode }}{%- endmacro %}
+{% block content %}
+{% include "_stock_tabs.html" %}
+<section class="card">
+  <div class="card-head"><h2>🔍 종목 찾기</h2><span class="muted small">{% if v.as_of %}{{ v.as_of.month }}/{{ v.as_of.day }} 종목 마스터{% endif %}</span></div>
+  <p class="small">전 종목을 업종·규모·수익성으로 걸러 봅니다. <b>오른 종목·거래량 순위는 일부러 없습니다</b> — 고르는 기준을 가격이 아니라 회사에 두기 위해서입니다.</p>
+  {% if not v.has_fin %}<p class="warnbox small">종목 마스터에 재무값이 아직 없습니다. 다음 저녁 수집(20:30) 뒤에 나옵니다.</p>{% endif %}
+  <div class="chips-row">
+    {% for key, p in v.presets.items() %}<a class="chip lg {{ 'own' if v.preset == key }}" href="/stocks/find?preset={{ key }}">{{ p[0] }}</a>{% endfor %}
+    <a class="chip lg" href="/stocks/find">전체</a>
+  </div>
+  <form method="get" action="/stocks/find" class="paper-form find-form">
+    <input name="q" value="{{ v.args.get('q', '') }}" placeholder="종목명 또는 코드" aria-label="종목명 또는 코드">
+    <div class="row2">
+      <select name="market" aria-label="시장"><option value="">전체 시장</option>
+        {% for m, lab in [('KOSPI', '코스피'), ('KOSDAQ', '코스닥')] %}<option value="{{ m }}" {{ 'selected' if v.args.get('market') == m }}>{{ lab }}</option>{% endfor %}</select>
+      <select name="sort" aria-label="정렬">{% for k, s in v.sorts.items() %}<option value="{{ k }}" {{ 'selected' if (v.args.get('sort') or 'mktcap') == k }}>{{ s[0] }}</option>{% endfor %}</select>
+    </div>
+    <select name="sector" aria-label="업종"><option value="">모든 업종</option>
+      {% for code, label, n in v.sectors %}<option value="{{ code }}" {{ 'selected' if v.args.get('sector') == code }}>{{ label }}</option>{% endfor %}</select>
+    <details class="sub-fold" {{ 'open' if v.args.get('cap_min') or v.args.get('cap_max') or v.args.get('roe_min') or v.args.get('opm_min') or v.args.get('por_max') or v.args.get('cheap') or v.args.get('op_pos') or v.args.get('risky') }}>
+      <summary>조건 더 걸기</summary>
+      <div class="row2">
+        <label class="small">시가총액 최소 (억) <input name="cap_min" inputmode="numeric" value="{{ v.args.get('cap_min', '') }}" placeholder="예: 10000"></label>
+        <label class="small">시가총액 최대 (억) <input name="cap_max" inputmode="numeric" value="{{ v.args.get('cap_max', '') }}"></label>
+        <label class="small">ROE 최소 (%) <input name="roe_min" inputmode="decimal" value="{{ v.args.get('roe_min', '') }}" placeholder="예: 10"></label>
+        <label class="small">영업이익률 최소 (%) <input name="opm_min" inputmode="decimal" value="{{ v.args.get('opm_min', '') }}"></label>
+        <label class="small">시총÷영업이익 최대 (배) <input name="por_max" inputmode="decimal" value="{{ v.args.get('por_max', '') }}" placeholder="예: 10"></label>
+      </div>
+      <label class="small chk-row"><input type="checkbox" name="op_pos" value="1" {{ 'checked' if v.args.get('op_pos') }}> 영업이익 흑자만</label>
+      <label class="small chk-row"><input type="checkbox" name="cheap" value="1" {{ 'checked' if v.args.get('cheap') }}> 같은 업종 중앙값보다 30% 이상 싼 것만 (시총÷영업이익)</label>
+      <label class="small chk-row"><input type="checkbox" name="risky" value="1" {{ 'checked' if v.args.get('risky') }}> 거래정지·관리·투자경고 종목도 보기</label>
+    </details>
+    <button type="submit" class="btn">찾기</button>
+  </form>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>{{ '{:,}'.format(v.res.total) }}종목</h2><span class="muted small">전체 {{ '{:,}'.format(v.res.n_all) }} · {{ v.res.sort_label }}</span></div>
+  {% for r in v.res.rows %}
+  <a class="srow find-row" href="/stocks/{{ r.code }}">
+    <span class="logo" style="background:{{ r.code | logo }}" aria-hidden="true">{{ r.name[:1] }}</span>
+    <span class="find-main"><b>{{ r.name }}</b>{% if r.watched %} <span class="chip own">내 종목</span>{% endif %}{% if r.risky %} <span class="chip block">정지·관리·경고</span>{% endif %}
+      <span class="small muted">{{ r.code }} · {{ '코스피' if r.market == 'KOSPI' else '코스닥' }}{% if r.sector_name %} · {{ r.sector_name }}{% endif %}</span>
+      <span class="small">시총÷영업이익 {{ ('%.1f배' % r.por) if r.por == r.por and r.por is not none else '–' }} · 영업이익률 {{ ('%.1f%%' % r.opm) if r.opm == r.opm and r.opm is not none else '–' }} · ROE {{ ('%.1f%%' % r.roe) if r.roe == r.roe and r.roe is not none else '–' }}</span></span>
+    <span class="find-cap small">{{ eok(r.mktcap_eok) }}</span>
+  </a>
+  {% else %}<p class="empty">조건에 맞는 종목이 없습니다. 조건을 줄여 보세요.</p>{% endfor %}
+  {% if v.res.pages > 1 %}
+  <div class="pager">
+    {% if v.res.page > 1 %}<a class="chip lg" href="{{ qs({'page': v.res.page - 1}) }}">← 이전</a>{% endif %}
+    <span class="small muted">{{ v.res.page }} / {{ v.res.pages }}</span>
+    {% if v.res.page < v.res.pages %}<a class="chip lg" href="{{ qs({'page': v.res.page + 1}) }}">다음 →</a>{% endif %}
+  </div>
+  {% endif %}
+  <p class="muted small">매출·영업이익·ROE는 한국투자증권 종목 마스터 값({% if v.fin_ym %}대부분 {{ v.fin_ym[:4] }}-{{ v.fin_ym[4:6] }} 기준{% endif %}), 업종은 거래소 지수 업종 분류입니다. 순이익 칸이 잘려 있어 PER은 여기서 계산하지 않고, 종목 화면에서 현재가와 함께 봅니다.</p>
+</section>
+
+<section class="card pov">
+  <div class="card-head"><h2>반대로 보면</h2></div>
+  <p class="con"><b>숫자가 싸 보이는 데는 이유가 있습니다</b> — 이익이 한 해 반짝했거나(반도체·조선 같은 경기 업종), 앞으로 줄 것으로 시장이 보고 있을 수 있습니다. '업종보다 싸다'는 출발점이지 결론이 아닙니다.</p>
+  <p class="con"><b>조건 검색은 과거 숫자입니다</b> — 마스터의 재무값은 지난 분기까지입니다. 그 뒤의 공시·실적 발표는 종목 화면에서 확인하세요.</p>
+  <p class="mine"><b>쓰는 법</b>: 여기서 후보를 몇 개 고른 뒤 종목 화면에서 위험 신호·재무·공시를 보고, 사고 싶으면 먼저 <a href="/stocks/paper" class="t-link">🧪 모의</a>에서 이유를 적어 사 보세요.</p>
+</section>
+{% endblock %}

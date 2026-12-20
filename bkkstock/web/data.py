@@ -585,6 +585,7 @@ def stock_detail(ctx: Ctx, code: str) -> dict:
     hist = price_history(ctx.store, day, 120, codes=[code]) if day else pd.DataFrame()
     h = hist[hist["code"] == code].sort_values("date") if not hist.empty else pd.DataFrame()
     chart = rel_chart = ""
+    vp = None
     last_px = {}
     market = ""
     stats = {k: None for k in ("ret5", "ret20", "ret60", "vol20", "hi", "lo", "from_hi", "days", "value_x")}
@@ -595,9 +596,11 @@ def stock_detail(ctx: Ctx, code: str) -> dict:
         dates = list(h["date"])
         marks = [dates.index(d) for d in ev["date"] if d in dates] if not ev.empty else []
         num = lambda col: [(_num(v)) for v in h[col]] if col in h else [None] * len(h)  # noqa: E731
+        from ..analysis import volprofile
+        vp = volprofile.profile(num("high"), num("low"), num("close"), num("volume"))
         chart = charts.candle_chart([d.isoformat() for d in dates], num("open"), num("high"), num("low"), num("close"),
                                     list(h["value"].fillna(0)), list(pd.to_numeric(h["nxt_value"], errors="coerce").fillna(0)),
-                                    marks=marks)
+                                    marks=marks, band=(vp["lo"], vp["hi"]) if vp else None)
         # 지수 대비 상대 성과 (처음 = 100)
         idx_name = "코스닥" if market.upper().startswith("KOSDAQ") or market == "코스닥" else "코스피"
         idx = _index_series(ctx, dates, idx_name)
@@ -682,7 +685,7 @@ def stock_detail(ctx: Ctx, code: str) -> dict:
             "discs": discs[:25], "disc_sum": disc_sum, "disc_bar": charts.tone_bar(disc_sum["ratio"]),
             "score_spark": charts.sparkline(hist_scores, 160, 36), "n_score_days": len(hist_scores), "comps": comps,
             "watch": watch, "model": outlook.MODEL_VERSION, "fc": fc, "fc_model": fcmod.MODEL_VERSION,
-            "live": q, "live_on": live["on"], "live_error": live["error"], "ind": ind}
+            "live": q, "live_on": live["on"], "live_error": live["error"], "ind": ind, "peers": peers_for(ctx, code), "vp": vp}
 
 
 SCHEDULE_TAGS = (("주주총회", "주총"), ("배당", "배당"), ("유상증자", "증자"), ("무상증자", "증자"), ("보호예수", "보호예수"),
@@ -1255,3 +1258,44 @@ def sim_view(ctx: Ctx, args) -> dict:
     out.update(run=run, bench=bench, real_start=real_start, first_listed=series[0][0] if series else None,
                svg=sim.curve_svg(run, bench))
     return out
+
+
+# ---------- 동종업계 비교 · 종목 찾기 (종목 마스터 재무값) ----------
+@lru_cache(maxsize=2)
+def _peer_frame_cached(data_dir: str, day: str):
+    from ..analysis import peers
+    from ..store import Store
+    df = Store(data_dir).read_clean("universe", dt.date.fromisoformat(day))
+    return peers.frame(df)
+
+
+def peer_frame(ctx: Ctx) -> pd.DataFrame:
+    days = ctx.store.clean_days("universe")
+    if not days:
+        return pd.DataFrame()
+    return _peer_frame_cached(ctx.store.data_dir.as_posix(), days[-1].isoformat())
+
+
+def peers_for(ctx: Ctx, code: str) -> dict | None:
+    from ..analysis import peers
+    try:
+        return peers.compare(peer_frame(ctx), code)
+    except Exception:  # noqa: BLE001 — 비교가 실패해도 종목 화면은 뜬다
+        return None
+
+
+def find_view(ctx: Ctx, args) -> dict:
+    from ..analysis import peers
+    df = peer_frame(ctx)
+    preset = args.get("preset")
+    a = dict(args.items()) if hasattr(args, "items") else dict(args)
+    if preset in peers.PRESETS:
+        a.update(peers.PRESETS[preset][1])
+    res = peers.screen(df, a)
+    watch = set(ctx.store.watch_codes())
+    for r in res["rows"]:
+        r["watched"] = r["code"] in watch
+    days = ctx.store.clean_days("universe")
+    fin_ym = df["fin_ym"].mode().iloc[0] if not df.empty else ""
+    return {"res": res, "args": a, "sectors": peers.sector_options(df), "sorts": peers.SORTS, "presets": peers.PRESETS,
+            "preset": preset, "has_fin": not df.empty, "as_of": days[-1] if days else None, "fin_ym": fin_ym}

@@ -370,3 +370,34 @@ a.srow { color: inherit; }
 .paper-form .seg label:has(input[value=sell]:checked) { color: var(--down); }
 .paper-tbl td.num { white-space: nowrap; }
 .paper-tbl td:first-child { min-width: 7em; }
+
+/* 동종업계 대비 */
+.peer-box { margin: 4px 0 14px; padding: 12px; border-radius: var(--r-md); background: var(--surface-2); }
+.peer-head { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; margin-bottom: 8px; }
+.peer-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.peer-cell { display: flex; flex-direction: column; gap: 1px; padding: 10px; border-radius: 10px; background: var(--surface); min-width: 0; }
+.peer-cell b { font-size: 1.25rem; font-variant-numeric: tabular-nums; }
+@media (min-width: 900px) { .peer-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
+/* 종목 찾기 */
+.ktabs5 { grid-template-columns: repeat(5, 1fr) !important; }
+.ktabs5 .ktab { padding-left: 1px; padding-right: 1px; white-space: nowrap; font-size: .82rem; }
+@media (min-width: 600px) { .ktabs5 .ktab { font-size: .92rem; } }
+.chips-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.find-form .chk-row { flex-direction: row; align-items: center; gap: 8px; margin: 6px 0; }
+.find-form .chk-row input { width: 18px; height: 18px; min-height: 0; margin: 0; flex: none; }
+.find-form .chk-row { min-height: 32px; }
+.find-row { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; }
+.find-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.find-main b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.find-cap { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pager { display: flex; justify-content: center; align-items: center; gap: 12px; margin: 12px 0 4px; }
+
+/* 캔들: 매물대 띠 · 누르면 그날 값 */
+.chart .c-band { fill: var(--warn); opacity: .14; }
+.chart .c-guide { stroke: var(--fg-2); stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+svg.chart.candle { touch-action: pan-y; cursor: crosshair; }
+.c-info { display: flex; flex-wrap: wrap; gap: 2px 10px; min-height: 22px; margin: 2px 0 6px; font-variant-numeric: tabular-nums; }
+.c-info em { font-style: normal; color: var(--fg-3); }
+.vp-line { line-height: 1.6; }
+.vp-sw { display: inline-block; width: 14px; height: 10px; border-radius: 3px; background: var(--warn); opacity: .35; margin-right: 6px; vertical-align: -1px; }

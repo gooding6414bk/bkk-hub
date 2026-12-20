@@ -30,3 +30,17 @@ def test_parse_kosdaq_caution():
     df = parse_master("\r\n".join(rows).encode("cp949"), "KOSDAQ")
     assert df.loc[0, "caution_alert"] == "Y" and df.loc[0, "market_warning"] == "01"
     assert df.loc[0, "market"] == "KOSDAQ"
+
+
+def test_parse_sector_and_financials():
+    rows = [_line("073240", "금호타이어", KOSPI_COLS, KOSPI_WIDTHS,
+                  {"그룹코드": "ST", "지수업종대분류": "0027", "지수업종중분류": "0008", "매출액": "000037380",
+                   "영업이익": "000004598", "ROE": "000019.97", "기준년월": "20260930", "시가총액": "000014477"})]
+    df = parse_master("\n".join(rows).encode("cp949"), "KOSPI")
+    r = df.iloc[0]
+    assert (r["sector_l"], r["sector_m"], r["fin_ym"]) == ("0027", "0008", "20260930")
+    assert float(r["sales"]) == 37380 and float(r["op_income"]) == 4598 and float(r["roe"]) == 19.97
+    k = parse_master(_line("247540", "에코프로비엠", KOSDAQ_COLS, KOSDAQ_WIDTHS,
+                           {"증권그룹구분코드": "ST", "지수업종 대분류 코드": "1009", "지수 업종 중분류 코드": "1028",
+                            "ROE(자기자본이익률)": "-00000014", "기준년월": "20260930"}).encode("cp949"), "KOSDAQ")
+    assert k.iloc[0]["sector_m"] == "1028" and float(k.iloc[0]["roe"]) == -14

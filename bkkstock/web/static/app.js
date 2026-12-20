@@ -316,4 +316,43 @@
     catch (err) { toast(err.message, true); }
     setTimeout(() => (b.disabled = false), 4000);
   }));
+
+  // ---------- 캔들 차트: 누르면 그날 값 ----------
+  $$("svg.chart.candle[data-ohlc]").forEach((svg) => {
+    let rows;
+    try { rows = JSON.parse(svg.dataset.ohlc); } catch (e) { return; }
+    if (!rows || !rows.length) return;
+    const card = svg.closest("section") || svg.parentElement;
+    const box = card ? card.querySelector(".c-info") : null;
+    const guide = svg.querySelector(".c-guide");
+    const pl = parseFloat(svg.dataset.pl), step = parseFloat(svg.dataset.step), vw = parseFloat(svg.dataset.w);
+    const f = (v) => (v == null ? "–" : Math.round(v).toLocaleString("ko-KR"));
+    const eok = (v) => (v ? (v >= 1e12 ? (v / 1e12).toFixed(2) + "조" : Math.round(v / 1e8).toLocaleString("ko-KR") + "억") : "–");
+    const show = (i, mark) => {
+      const r = rows[i]; if (!r || !box) return;
+      const prev = i > 0 ? rows[i - 1][4] : null;
+      const chg = prev && r[4] ? ((r[4] / prev - 1) * 100) : null;
+      const cls = chg == null ? "" : chg > 0 ? "up" : chg < 0 ? "down" : "";
+      const d = String(r[0]).slice(2).replace(/-/g, ".");
+      box.innerHTML = "";
+      const parts = [["", d], ["시", f(r[1])], ["고", f(r[2])], ["저", f(r[3])], ["종", f(r[4])], ["대금", eok(r[5])]];
+      parts.forEach(([k, v], j) => {
+        const s = document.createElement("span");
+        if (k) { const em = document.createElement("em"); em.textContent = k + " "; s.appendChild(em); }
+        const b = document.createElement("b"); b.textContent = v; if (j === 4 && cls) b.className = cls; s.appendChild(b);
+        box.appendChild(s);
+      });
+      if (chg != null) { const s = document.createElement("span"); s.className = cls; s.textContent = (chg > 0 ? "+" : "") + chg.toFixed(2) + "%"; box.appendChild(s); }
+      if (guide && mark) { const x = pl + step * (i + 0.5); guide.setAttribute("x1", x); guide.setAttribute("x2", x); guide.setAttribute("visibility", "visible"); }
+    };
+    const at = (ev) => {
+      const rect = svg.getBoundingClientRect();
+      const x = (ev.clientX - rect.left) / rect.width * vw;
+      return Math.max(0, Math.min(rows.length - 1, Math.floor((x - pl) / step)));
+    };
+    svg.addEventListener("pointerdown", (ev) => show(at(ev), true));
+    svg.addEventListener("pointermove", (ev) => { if (ev.pointerType === "mouse" || ev.buttons) show(at(ev), true); });
+    svg.addEventListener("pointerleave", () => { if (guide) guide.setAttribute("visibility", "hidden"); show(rows.length - 1, false); });
+    show(rows.length - 1, false);
+  });
 })();

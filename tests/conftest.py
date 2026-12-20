@@ -8,6 +8,21 @@ from bkkstock.config import Settings
 from bkkstock.store import Store
 
 
+@pytest.fixture(autouse=True)
+def _no_real_network(monkeypatch):
+    """시험은 바깥 인터넷에 나가지 않는다. 가짜 응답(MockTransport)을 안 단 클라이언트가 실제로 나가려 하면 곧바로 연결 오류.
+    (일일 수집 끝의 지표 수집이 FRED·야후에 실제로 나가 느린 날 시험 전체가 몇 분씩 멈췄다 — 서버 배포 시험도 같이 막힘)"""
+    import httpx
+
+    real = httpx.HTTPTransport.handle_request
+
+    def refuse(self, request):
+        if request.url.host in ("127.0.0.1", "localhost", "::1"):     # 시험이 띄운 로컬 서버는 그대로
+            return real(self, request)
+        raise httpx.ConnectError(f"시험 중 실제 네트워크 차단: {request.url.host}", request=request)
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", refuse)
+
+
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
     env = tmp_path / ".env"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 from html import escape
 
@@ -110,7 +111,8 @@ def _num(v: float) -> str:
 
 
 def candle_chart(dates: list, o: list, h: list, l: list, c: list, values: list, nxt_values: list | None = None,
-                 mas: tuple = (5, 20, 60), marks: list[int] | None = None, width: int = 760, height: int = 320) -> str:
+                 mas: tuple = (5, 20, 60), marks: list[int] | None = None, width: int = 760, height: int = 320,
+                 band: tuple | None = None) -> str:
     """캔들 + 이동평균 + 거래대금(KRX 진한, NXT 연한). 상승 빨강, 하락 파랑 (한국 관례)."""
     n = len(c)
     if n < 2:
@@ -142,6 +144,11 @@ def candle_chart(dates: list, o: list, h: list, l: list, c: list, values: list, 
         v = lo + (hi - lo) * (k + 0.5) / 4
         parts.append(f'<line x1="{pad_l}" x2="{pad_l + w}" y1="{_fmt(y(v))}" y2="{_fmt(y(v))}" class="c-grid"/>'
                      f'<text x="{pad_l + w + 6}" y="{_fmt(y(v) + 4)}" class="c-axis">{_num(v)}</text>')
+    if band and band[0] is not None and band[1] is not None:      # 매물대(추정) — 캔들 뒤에 옅은 띠
+        b_top, b_bot = y(min(band[1], hi)), y(max(band[0], lo))
+        if b_bot > b_top:
+            parts.append(f'<rect x="{pad_l}" y="{_fmt(b_top)}" width="{_fmt(w)}" height="{_fmt(b_bot - b_top)}" class="c-band">'
+                         f'<title>추정 매물대 {_num(band[0])}~{_num(band[1])}</title></rect>')
     for i in range(n):
         oi, hi_, li, ci = o[i], h[i], l[i], c[i]
         if ci is None or ci != ci:
@@ -180,7 +187,15 @@ def candle_chart(dates: list, o: list, h: list, l: list, c: list, values: list, 
     for i in (0, n // 2, n - 1):
         anchor = "start" if i == 0 else "end" if i == n - 1 else "middle"
         parts.append(f'<text x="{_fmt(x(i))}" y="{height - 4}" class="c-axis" text-anchor="{anchor}">{escape(str(dates[i])[5:])}</text>')
-    return (f'<svg viewBox="0 0 {width} {height}" class="chart" role="img" aria-label="최근 {n}거래일 캔들, 이동평균, 거래대금">'
+    # 눌러서 그날 값 보기 (static/app.js) — 날짜·시가·고가·저가·종가·거래대금
+    def _r(v):
+        return None if v is None or v != v else round(float(v), 2)
+    ohlc = [[str(dates[i]), _r(o[i]), _r(h[i]), _r(l[i]), _r(c[i]),
+             _r((values[i] or 0) + ((nxt_values[i] or 0) if nxt_values else 0))] for i in range(n)]
+    parts.append(f'<line x1="0" x2="0" y1="{pad_t}" y2="{_fmt(base)}" class="c-guide" visibility="hidden"/>')
+    data = escape(json.dumps(ohlc, separators=(",", ":")))
+    return (f'<svg viewBox="0 0 {width} {height}" class="chart candle" role="img" aria-label="최근 {n}거래일 캔들, 이동평균, 거래대금" '
+            f'data-ohlc="{data}" data-pl="{pad_l}" data-step="{_fmt(step)}" data-w="{width}">'
             + "".join(parts) + "</svg>")
 
 
